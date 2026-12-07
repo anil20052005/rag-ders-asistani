@@ -3,3 +3,4 @@ google-genai
 python-dotenv
 pypdf
 numpy
+fpdf2

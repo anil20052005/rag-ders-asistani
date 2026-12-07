@@ -12,21 +12,36 @@ class RAGEngine:
         self.model_name = model_name
         self.vector_store = SimpleVectorStore()
 
-    def load_chunks(self, chunks: list[str]) -> None:
-        """Parçalanmış PDF metnini vektör deposuna yükler."""
+    def load_chunks(self, chunks: list[dict]) -> None:
+        """Metadata içeren PDF parçalarını vektör deposuna yükler."""
         self.vector_store.add_chunks(chunks)
 
-    def ask(self, question: str, top_k: int = 4) -> str:
-        """Sadece PDF'teki en alakalı parçalara dayanarak soruyu yanıtlar."""
+    def ask(self, question: str, top_k: int = 4) -> tuple[str, list[dict]]:
+        """Soruyu yanıtlar; cevabı ve kullanılan kaynak listesini birlikte döndürür."""
         results = self.vector_store.search(question, top_k=top_k)
         if not results:
-            return "Henüz bir belge yüklenmedi."
+            return "Henüz bir belge yüklenmedi.", []
 
-        context = "\n\n---\n\n".join([chunk for chunk, _ in results])
+        context_parts = []
+        sources = []
+        for chunk, score in results:
+            context_parts.append(
+                f"[Kaynak: {chunk['source']} | Sayfa: {chunk['page']}]\n{chunk['text']}"
+            )
+            sources.append(
+                {
+                    "source": chunk["source"],
+                    "page": chunk["page"],
+                    "score": round(score, 3),
+                    "preview": chunk["text"][:200],
+                }
+            )
+
+        context = "\n\n---\n\n".join(context_parts)
 
         prompt = f"""Sen bir akademik ders asistanısın. Aşağıdaki KAYNAK METİN dışında hiçbir bilgi kullanma.
 Eğer sorunun cevabı kaynak metinde yoksa, kesinlikle tahmin yürütme ve sadece "Bu bilgi yüklenen belgede yer almıyor." yaz.
-Cevabını net, anlaşılır ve Türkçe ver.
+Cevabını net, anlaşılır ve Türkçe ver. Cevabının sonunda hangi dosya ve sayfa numaralarından yararlandığını kısaca belirt (Örn: Kaynak: ornek.pdf, Sayfa 1, 3).
 
 KAYNAK METİN:
 {context}
@@ -38,7 +53,7 @@ SORU:
             model=self.model_name,
             contents=prompt,
         )
-        return response.text
+        return response.text, sources
 
     def _get_representative_context(self, max_chunks: int = 8) -> str:
         """Belgenin tamamını temsil edecek şekilde eşit aralıklarla parça seçer."""
@@ -48,10 +63,12 @@ SORU:
         else:
             indices = np.linspace(0, len(chunks) - 1, max_chunks, dtype=int)
             selected = [chunks[i] for i in indices]
-        return "\n\n---\n\n".join(selected)
+        return "\n\n---\n\n".join(
+            [f"[{c['source']} - Sayfa {c['page']}]\n{c['text']}" for c in selected]
+        )
 
     def summarize(self) -> str:
-        """Yüklenen belgenin akademik ve maddeli özetini çıkarır."""
+        """Yüklenen belgelerin akademik ve maddeli özetini çıkarır."""
         context = self._get_representative_context(max_chunks=8)
         prompt = f"""Aşağıdaki ders notlarını bir üniversite öğrencisinin sınava hazırlanırken kolayca çalışabileceği şekilde özetle.
 Ana kavramları kalın (bold) yaz ve maddeler halinde düzenli bir özet çıkar.
@@ -85,17 +102,15 @@ DERS NOTLARI:
 
 
 if __name__ == "__main__":
-    from src.pdf_processor import extract_text_from_pdf, chunk_text
+    from src.pdf_processor import process_pdf
 
-    print("1. PDF hazırlanıyor...")
-    text = extract_text_from_pdf("ornek.pdf")
-    chunks = chunk_text(text)
-
+    chunks = process_pdf("ornek.pdf", source_name="ornek.pdf")
     engine = RAGEngine()
     engine.load_chunks(chunks)
 
-    print("\n--- TEST 1: SORU-CEVAP ---")
-    print(engine.ask("Ürün tasarımı işletmeler için neden önemlidir?"))
-
-    print("\n--- TEST 2: 2 SORULUK DENEME SINAVI ---")
-    print(engine.generate_quiz(num_questions=2))
+    answer, sources = engine.ask("Ürün tasarımı işletmeler için neden önemlidir?")
+    print("--- CEVAP ---")
+    print(answer)
+    print("\n--- KULLANILAN KAYNAKLAR ---")
+    for s in sources:
+        print(f"- {s['source']} | Sayfa {s['page']} (Skor: {s['score']})")

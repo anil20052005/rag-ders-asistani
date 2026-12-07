@@ -1,8 +1,9 @@
 import os
 import streamlit as st
 from dotenv import load_dotenv
-from src.pdf_processor import extract_text_from_pdf, chunk_text
+from src.pdf_processor import process_pdf
 from src.rag_engine import RAGEngine
+from src.pdf_exporter import create_pdf_bytes
 
 load_dotenv()
 
@@ -25,75 +26,117 @@ if not st.session_state.authenticated:
             st.error("Hatalı şifre.")
     st.stop()
 
-st.title("📚 Yapay Zeka ve RAG Tabanlı Akıllı Ders Asistanı")
-st.caption("Ders PDF'ini yükle; sadece kaynak metne dayalı soru sor, özet çıkar ve AÖF formatında deneme sınavı üret.")
+st.title("📚 Yapay Zeka ve RAG Tabanlı Akıllı Ders Asistanı (v2)")
+st.caption("Birden fazla ders PDF'i yükle; sayfa referanslı soru sor, özet çıkar ve deneme sınavını PDF olarak indir.")
 
 # Oturum hafızasını (session_state) başlat
 if "rag_engine" not in st.session_state:
     st.session_state.rag_engine = None
 if "messages" not in st.session_state:
     st.session_state.messages = []
-if "processed_file" not in st.session_state:
-    st.session_state.processed_file = None
+if "processed_files" not in st.session_state:
+    st.session_state.processed_files = []
+if "last_summary" not in st.session_state:
+    st.session_state.last_summary = None
+if "last_quiz" not in st.session_state:
+    st.session_state.last_quiz = None
 
-# Sol Menü: PDF Yükleme Alanı
+# Sol Menü: Çoklu PDF Yükleme Alanı
 with st.sidebar:
     st.header("📄 Belge Yükleme")
-    uploaded_file = st.file_uploader("Ders kitabı veya not PDF'i seçin", type=["pdf"])
+    uploaded_files = st.file_uploader(
+        "Ders kitabı veya not PDF'leri seçin (Birden fazla seçilebilir)",
+        type=["pdf"],
+        accept_multiple_files=True,
+    )
 
-    if uploaded_file is not None:
-        if st.button("PDF'i İşle ve Hazırla", type="primary", use_container_width=True):
-            with st.spinner("PDF okunuyor ve vektörleştiriliyor..."):
-                raw_text = extract_text_from_pdf(uploaded_file)
-                chunks = chunk_text(raw_text)
+    if uploaded_files:
+        if st.button("PDF'leri İşle ve Hazırla", type="primary", use_container_width=True):
+            with st.spinner("PDF'ler okunuyor ve vektörleştiriliyor..."):
+                all_chunks = []
+                file_names = []
+                for f in uploaded_files:
+                    chunks = process_pdf(f, source_name=f.name)
+                    all_chunks.extend(chunks)
+                    file_names.append(f.name)
 
                 engine = RAGEngine()
-                engine.load_chunks(chunks)
+                engine.load_chunks(all_chunks)
 
                 st.session_state.rag_engine = engine
-                st.session_state.processed_file = uploaded_file.name
+                st.session_state.processed_files = file_names
                 st.session_state.messages = []
-            st.success(f"✅ '{uploaded_file.name}' hazır! ({len(chunks)} parça işlendi)")
+                st.session_state.last_summary = None
+                st.session_state.last_quiz = None
+            st.success(f"✅ {len(file_names)} belge hazır! (Toplam {len(all_chunks)} parça işlendi)")
 
-    if st.session_state.processed_file:
-        st.info(f"Aktif Belge: **{st.session_state.processed_file}**")
+    if st.session_state.processed_files:
+        st.info("**Aktif Belgeler:**\n" + "\n".join([f"- {name}" for name in st.session_state.processed_files]))
 
 # Ana Alan: 3 Sekmeli Yapı
 if st.session_state.rag_engine is None:
-    st.info("👈 Başlamak için sol menüden bir PDF dosyası yükleyip **'PDF'i İşle ve Hazırla'** butonuna tıklayın.")
+    st.info("👈 Başlamak için sol menüden bir veya daha fazla PDF yükleyip **'PDF'leri İşle ve Hazırla'** butonuna tıklayın.")
 else:
     tab1, tab2, tab3 = st.tabs(["💬 Soru-Cevap", "📝 Özet Çıkar", "🎯 Deneme Sınavı"])
 
-    # SEKME 1: SORU-CEVAP
+    # SEKME 1: SORU-CEVAP (Kaynak Referanslı)
     with tab1:
         for msg in st.session_state.messages:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
+                if msg.get("sources"):
+                    with st.expander("📌 Kullanılan Kaynaklar ve Sayfalar"):
+                        for s in msg["sources"]:
+                            st.markdown(f"- **{s['source']}** | Sayfa **{s['page']}** *(Benzerlik: {s['score']})*")
 
-        if prompt := st.chat_input("Yüklediğin PDF hakkında bir soru sor..."):
+        if prompt := st.chat_input("Yüklediğin PDF'ler hakkında bir soru sor..."):
             st.session_state.messages.append({"role": "user", "content": prompt})
             with st.chat_message("user"):
                 st.markdown(prompt)
 
             with st.chat_message("assistant"):
-                with st.spinner("Kaynak taranıyor..."):
-                    answer = st.session_state.rag_engine.ask(prompt)
+                with st.spinner("Kaynaklar taranıyor..."):
+                    answer, sources = st.session_state.rag_engine.ask(prompt)
                     st.markdown(answer)
-            st.session_state.messages.append({"role": "assistant", "content": answer})
+                    if sources:
+                        with st.expander("📌 Kullanılan Kaynaklar ve Sayfalar"):
+                            for s in sources:
+                                st.markdown(f"- **{s['source']}** | Sayfa **{s['page']}** *(Benzerlik: {s['score']})*")
+            st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
 
-    # SEKME 2: ÖZET ÇIKAR
+    # SEKME 2: ÖZET ÇIKAR + PDF İNDİR
     with tab2:
         st.subheader("Akademik Ders Özeti")
         if st.button("Özet Oluştur", use_container_width=True):
             with st.spinner("Özet hazırlanıyor..."):
-                summary = st.session_state.rag_engine.summarize()
-                st.markdown(summary)
+                st.session_state.last_summary = st.session_state.rag_engine.summarize()
 
-    # SEKME 3: DENEME SINAVI
+        if st.session_state.last_summary:
+            st.markdown(st.session_state.last_summary)
+            pdf_bytes = create_pdf_bytes("Akademik Ders Ozeti", st.session_state.last_summary)
+            st.download_button(
+                label="📥 Özeti PDF Olarak İndir",
+                data=pdf_bytes,
+                file_name="ders_ozeti.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+
+    # SEKME 3: DENEME SINAVI + PDF İNDİR
     with tab3:
         st.subheader("AÖF Formatında Çoktan Seçmeli Sınav")
         num_q = st.slider("Soru Sayısı", min_value=3, max_value=10, value=5)
         if st.button("Deneme Sınavı Üret", use_container_width=True):
             with st.spinner(f"{num_q} soruluk sınav hazırlanıyor..."):
-                quiz = st.session_state.rag_engine.generate_quiz(num_questions=num_q)
-                st.markdown(quiz)
+                st.session_state.last_quiz = st.session_state.rag_engine.generate_quiz(num_questions=num_q)
+
+        if st.session_state.last_quiz:
+            st.markdown(st.session_state.last_quiz)
+            pdf_bytes = create_pdf_bytes("AOF Deneme Sinavi", st.session_state.last_quiz)
+            st.download_button(
+                label="📥 Deneme Sınavını PDF Olarak İndir",
+                data=pdf_bytes,
+                file_name="deneme_sinavi.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )

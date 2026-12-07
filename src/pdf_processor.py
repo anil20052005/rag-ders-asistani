@@ -1,45 +1,43 @@
 from pypdf import PdfReader
 
 
-def extract_text_from_pdf(pdf_path: str) -> str:
-    """PDF dosyasındaki tüm sayfaların metnini tek bir string olarak çıkarır."""
-    reader = PdfReader(pdf_path)
-    full_text = ""
+def process_pdf(
+    pdf_file, source_name: str, chunk_size: int = 1000, overlap: int = 200
+) -> list[dict]:
+    """
+    PDF dosyasını sayfa sayfa okur, her sayfayı örtüşmeli parçalara böler
+    ve dosya adı + sayfa numarası (metadata) ile birlikte döndürür.
+    """
+    reader = PdfReader(pdf_file)
+    chunks_with_metadata = []
 
-    for page_num, page in enumerate(reader.pages):
+    for page_num, page in enumerate(reader.pages, start=1):
         text = page.extract_text()
-        if text:
-            # Hangi sayfanın nereden başladığını takip etmek için sayfa numarası ekliyoruz
-            full_text += f"\n--- Sayfa {page_num + 1} ---\n{text}"
+        if not text:
+            continue
 
-    return full_text
+        start = 0
+        text_length = len(text)
 
+        while start < text_length:
+            end = start + chunk_size
+            chunk = text[start:end].strip()
+            if chunk:
+                chunks_with_metadata.append(
+                    {
+                        "text": chunk,
+                        "source": source_name,
+                        "page": page_num,
+                    }
+                )
+            start += chunk_size - overlap
 
-def chunk_text(text: str, chunk_size: int = 1000, overlap: int = 200) -> list[str]:
-    """Uzun metni, bağlam kopmaması için örtüşmeli (overlap) parçalara böler."""
-    chunks = []
-    start = 0
-    text_length = len(text)
-
-    while start < text_length:
-        end = start + chunk_size
-        chunk = text[start:end].strip()
-        if chunk:
-            chunks.append(chunk)
-        # Bir sonraki parça, mevcut parçanın 'overlap' kadar gerisinden başlar
-        start += chunk_size - overlap
-
-    return chunks
+    return chunks_with_metadata
 
 
 if __name__ == "__main__":
-    # Test bloğu: Buraya bilgisayarındaki herhangi bir AÖF PDF'inin adını yaz
-    sample_pdf = "ornek.pdf"
-    
-    raw_text = extract_text_from_pdf(sample_pdf)
-    chunks = chunk_text(raw_text)
-    
-    print(f"Toplam karakter sayısı: {len(raw_text)}")
-    print(f"Oluşturulan parça (chunk) sayısı: {len(chunks)}")
-    print("\n--- İlk Parça Önizleme ---\n")
-    print(chunks[0][:300])
+    chunks = process_pdf("ornek.pdf", source_name="ornek.pdf")
+    print(f"Toplam parça sayısı: {len(chunks)}")
+    print("\n--- İlk Parça (Metadata ile) ---")
+    print(f"Kaynak: {chunks[0]['source']} | Sayfa: {chunks[0]['page']}")
+    print(f"Metin Önizleme: {chunks[0]['text'][:200]}...")
