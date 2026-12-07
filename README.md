@@ -1,4 +1,5 @@
 # 📚 Yapay Zeka ve RAG Tabanlı Akıllı Ders & PDF Asistanı
+🚀 **Canlı Demo:** [Uygulamayı Dene](https://rag-ders-asistani-cdwv5iplvtwlsfgx3ku3x4.streamlit.app/)
 
 Üniversite ve uzaktan eğitim (AÖF vb.) öğrencilerinin ders kitaplarını ve PDF notlarını yükleyerek yalnızca kaynak metne dayalı soru sorabildiği, akademik özet çıkarabildiği ve 5 şıklı deneme sınavı üretebildiği uçtan uca RAG (Retrieval-Augmented Generation) web uygulaması.
 
