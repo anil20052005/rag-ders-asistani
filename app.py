@@ -1,9 +1,29 @@
+import os
 import streamlit as st
+from dotenv import load_dotenv
 from src.pdf_processor import extract_text_from_pdf, chunk_text
 from src.rag_engine import RAGEngine
 
+load_dotenv()
+
 # Sayfa ayarları
 st.set_page_config(page_title="Akıllı Ders & PDF Asistanı", page_icon="📚", layout="wide")
+
+# Şifre Koruması (Password Gate)
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+
+if not st.session_state.authenticated:
+    st.title("🔒 Özel Erişim")
+    password = st.text_input("Devam etmek için şifre girin:", type="password")
+    if st.button("Giriş Yap"):
+        app_password = os.getenv("APP_PASSWORD")
+        if app_password and password == app_password:
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("Hatalı şifre.")
+    st.stop()
 
 st.title("📚 Yapay Zeka ve RAG Tabanlı Akıllı Ders Asistanı")
 st.caption("Ders PDF'ini yükle; sadece kaynak metne dayalı soru sor, özet çıkar ve AÖF formatında deneme sınavı üret.")
