@@ -18,11 +18,11 @@ class SimpleVectorStore:
         self.chunks = chunks
         all_vectors = []
 
-        batch_size = 50
+        batch_size = 20
         for i in range(0, len(chunks), batch_size):
             batch_texts = [c["text"] for c in chunks[i : i + batch_size]]
 
-            for attempt in range(3):
+            for attempt in range(5):
                 try:
                     response = client.models.embed_content(
                         model=self.embedding_model,
@@ -32,10 +32,13 @@ class SimpleVectorStore:
                         all_vectors.append(emb.values)
                     break
                 except ClientError as e:
-                    if "429" in str(e) and attempt < 2:
-                        time.sleep(62)
+                    if ("429" in str(e) or getattr(e, "code", None) == 429) and attempt < 4:
+                        time.sleep(65)
                     else:
                         raise e
+
+            if i + batch_size < len(chunks):
+                time.sleep(15)
 
         self.embeddings = np.array(all_vectors, dtype=np.float32)
 
