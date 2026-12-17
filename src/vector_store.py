@@ -1,6 +1,8 @@
+import time
 import numpy as np
 from dotenv import load_dotenv
 from google import genai
+from google.genai.errors import ClientError
 
 load_dotenv()
 client = genai.Client()
@@ -13,24 +15,31 @@ class SimpleVectorStore:
         self.embeddings: np.ndarray | None = None
 
     def add_chunks(self, chunks: list[dict]) -> None:
-        """Metadata içeren metin parçalarını vektörleştirir ve hafızada saklar."""
         self.chunks = chunks
         all_vectors = []
 
         batch_size = 50
         for i in range(0, len(chunks), batch_size):
             batch_texts = [c["text"] for c in chunks[i : i + batch_size]]
-            response = client.models.embed_content(
-                model=self.embedding_model,
-                contents=batch_texts,
-            )
-            for emb in response.embeddings:
-                all_vectors.append(emb.values)
+
+            for attempt in range(3):
+                try:
+                    response = client.models.embed_content(
+                        model=self.embedding_model,
+                        contents=batch_texts,
+                    )
+                    for emb in response.embeddings:
+                        all_vectors.append(emb.values)
+                    break
+                except ClientError as e:
+                    if "429" in str(e) and attempt < 2:
+                        time.sleep(62)
+                    else:
+                        raise e
 
         self.embeddings = np.array(all_vectors, dtype=np.float32)
 
     def search(self, query: str, top_k: int = 4) -> list[tuple[dict, float]]:
-        """Soruyu vektöre çevirir ve kosinüs benzerliği en yüksek top_k parçayı (metadata ile) döndürür."""
         if self.embeddings is None or len(self.chunks) == 0:
             return []
 
